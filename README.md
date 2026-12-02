@@ -8,3 +8,4 @@ Outside of the main Hofman_C++_Agent_Harness folder, you will see the files cont
   -test_Harness.sh is a bash script designed by an AI Agent to test harness.c
 
 Inside of Hofman_C++_Agent_Harness lies the main harness project. Within the tests and docs portions, individual project testing and documentation is given.
+This was updated to the final version for submission. 
