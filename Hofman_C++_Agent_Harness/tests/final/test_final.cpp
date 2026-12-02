@@ -674,15 +674,199 @@ TEST(pol_chain_nested){
 // Skills — 2 examples
 // =========================================================================
 
+//Tests all applicable functions without any nodes in place
+TEST(graph_empty_functions){   
+    DepGraph empty;
+    CHECK(!empty.has_node("a")); //Empty should have no node, but not crash for looking even if empty
+    CHECK_EQ(empty.node_count(), std::size_t{0});   //Checks that empty has no size
+
+    CHECK(!empty.add_edge("to", "from"));   //Checks that the function returns false when the requirement (from) is not present
+
+    CHECK_EQ(empty.requirements("a"), std::vector<std::string> {}); //Checks that nodes have no requirements
+    
+    std::vector<std::string> emptyOut;
+    std::string errorMessage;
+    CHECK(!empty.order_from("a",&emptyOut,&errorMessage));    //Order_from should return false since the root node is not present
+    CHECK_EQ(errorMessage,"unknown: a"); //Correct return message for missing root
+    //Output doesn't matter if error is reported
+    
+    emptyOut = empty.dependents("a");   //Dependents function
+    CHECK_EQ(emptyOut,std::vector<std::string>{});  //Checks that output is correctly empty
+}
+
+//Tests the add logic for adding nodes and edges, as well as trying to add duplicate nodes and edges
+TEST(graph_add_nodes_and_edges){
+    DepGraph g;
+    for (const char* n : {"a", "b", "c", "d"}) REQUIRE(g.add_node(n));  //These nodes must be added without error
+    CHECK(!g.add_node("a"));    //Should not add this node since another by this name already exists
+
+    CHECK(!g.add_edge("n/a", "a")); //Should not add this edge
+    CHECK_EQ(g.dependents("b"), std::vector<std::string> {});    //Checks that the edge wasn't added internally
+
+    CHECK(g.add_edge("a","b")); //Adds edges correctly
+    CHECK(g.add_edge("b","c"));
+    CHECK(g.add_edge("c","d"));
+
+    CHECK(!g.add_edge("a","b"));    //Checks that this edge is not added
+    CHECK_EQ(g.dependents("b"), std::vector<std::string>{"a"});  //Checks that the duplicate edge was not added internally
+
+    CHECK(g.add_edge("a", "e"));    //Allows adding edge to a destination that doesn't yet exist
+    CHECK(!g.add_edge("e", "a"));   //Disallows adding edge from a source that doesn't yet exist
+    CHECK(!g.add_edge("a","e"));    //Disallows duplicate edge even with nonexistant end point
+    CHECK_EQ(g.requirements("a"), (std::vector<std::string>{"b","e"}));  //Checks that the duplicate edge waasn't inserted internally
+}
+
+//Tests a few shapes for the order_from and dependents() functions
+TEST(graph_order_shapes){
+    DepGraph chain;     //Will implement a simple chain structure for ease
+    DepGraph circle;    //Will implement a circle structure for testing cycle
+    DepGraph nodes;     //Will implement a few pockets of unconnected nodes
+    DepGraph rand;      //Will implement a hand-selected complex structure
+
+    for (const char* n : {"a","b","c","d","e","f","g"}){    //Each structure has 7 nodes
+        REQUIRE(chain.add_node(n));
+        REQUIRE(circle.add_node(n));
+        REQUIRE(nodes.add_node(n));
+        REQUIRE(rand.add_node(n));
+    }
+
+    //For output consistency for dfs, things are inputted in alphabetical order
+    REQUIRE(chain.add_edge("a","b"));   //Chain structure a -> b -> c -> d -> e -> g
+    REQUIRE(chain.add_edge("b","c"));
+    REQUIRE(chain.add_edge("c","d"));
+    REQUIRE(chain.add_edge("d","e"));
+    REQUIRE(chain.add_edge("e","f"));
+    REQUIRE(chain.add_edge("f","g"));
+    std::vector<std::string> chainOrder;
+    std::string chainError;
+
+    REQUIRE(circle.add_edge("a","b"));  //Circle structure is chain structure that meets back up at a
+    REQUIRE(circle.add_edge("b","c"));
+    REQUIRE(circle.add_edge("c","d"));
+    REQUIRE(circle.add_edge("d","e"));
+    REQUIRE(circle.add_edge("e","f"));
+    REQUIRE(circle.add_edge("f","g"));
+    REQUIRE(circle.add_edge("g","a"));
+    std::vector<std::string> circleOrder;
+    std::string circleError;
+
+    REQUIRE(nodes.add_edge("a","b"));   //Nodes are scattered a -> b, c, d -> e -> f, g
+    REQUIRE(nodes.add_edge("d","e"));
+    REQUIRE(nodes.add_edge("e","f"));
+    REQUIRE(nodes.add_edge("f","d"));
+    std::vector<std::string> nodesOrder;
+    std::string nodesError;
+
+    REQUIRE(rand.add_edge("a","c"));    //Nodes are connected strangely, but there are no loops as everything travels down to g and e
+    REQUIRE(rand.add_edge("a","e"));
+    REQUIRE(rand.add_edge("a","g"));
+    REQUIRE(rand.add_edge("b","d"));
+    REQUIRE(rand.add_edge("c","d"));
+    REQUIRE(rand.add_edge("c","g"));
+    REQUIRE(rand.add_edge("d","e"));
+    REQUIRE(rand.add_edge("d","f"));
+    REQUIRE(rand.add_edge("f","g"));
+    std::vector<std::string> randOrder;
+    std::string randError;
+
+    REQUIRE(chain.order_from("a",&chainOrder,&chainError)); //Checks that the order from goes through correctly and doesn't error
+    CHECK_EQ(chainOrder,(std::vector<std::string>{"g","f","e","d","c","b","a"}));   //Checks output for correct dfs
+    chainOrder = chain.dependents("g"); //Checks dependents function from behind
+    CHECK_EQ(chainOrder, (std::vector<std::string>{"f","e","d","c","b","a"}));
+
+    REQUIRE(!circle.order_from("a",&circleOrder,&circleError)); //Should fail because of cycle
+    CHECK_EQ(circleError,"cycle: a -> b -> c -> d -> e -> f -> g -> a");    //Correct error message. Cycles are in alphabetical order, wheereas the order_from is postorder dfs
+    circleOrder = circle.dependents("g");    //Checks dependends function from behind in bfs. Works with cycles
+    CHECK_EQ(circleOrder, (std::vector<std::string>{"f","e","d","c","b","a"})); //Should not include its own node, even with a cycle
+
+    REQUIRE(nodes.order_from("a",&nodesOrder,&nodesError));     //Should allow
+    CHECK_EQ(nodesOrder, (std::vector<std::string>{"b","a"}));  //Output path here
+    nodesOrder.clear();
+    REQUIRE(nodes.order_from("c",&nodesOrder,&nodesError));     //Should allow, despite c being isolated
+    CHECK_EQ(nodesOrder, (std::vector<std::string>{"c"}));
+    nodesOrder.clear();
+    REQUIRE(!nodes.order_from("d",&nodesOrder,&nodesError));    //Shouldn't allow, cycle
+    CHECK_EQ(nodesError,"cycle: d -> e -> f -> d"); //Cycles are in alphabetical order
+    nodesOrder = nodes.dependents("a");
+    CHECK_EQ(nodesOrder, (std::vector<std::string>{}));  
+    nodesOrder.clear();
+    nodesOrder = nodes.dependents("c");
+    CHECK_EQ(nodesOrder, std::vector<std::string>{});   //Should be an empty vector since nothing dpeends on c
+    nodesOrder.clear();
+    nodesOrder = nodes.dependents("d");
+    CHECK_EQ(nodesOrder, (std::vector<std::string>{"f","e"}));
+
+    REQUIRE(rand.order_from("a",&randOrder, &randError));   //Should allow
+    CHECK_EQ(randOrder, (std::vector<std::string>{"e","g","f","d","c","a"}));   //a does not "see" b via requirements
+    randOrder.clear();
+    randOrder = rand.dependents("g");
+    CHECK_EQ(randOrder, (std::vector<std::string>{"a","c","f","d","b"}));   //bfs from g dependencies, (does not depend on e)
+    randOrder.clear();
+    randOrder = rand.dependents("e");
+    CHECK_EQ(randOrder, (std::vector<std::string>{"a","d","b","c"}));   //bfs from e dependencies
+}   
+
+//Tests what happens when a missing node is found in the order_from function
+//  as well as with dependents
+TEST(graph_order_missing_nodes){
+    DepGraph g;
+    g.add_node("a");        //Adds one node
+    g.add_edge("a","b");    //Adds an edge to a node that does not yet exist
+    std::vector<std::string> output;
+    std::string error;
+    REQUIRE(!g.order_from("a",&output, &error));    //Should error due to misssing node
+    CHECK_EQ(error, "missing: b (required by a)");  //Error message
+}
+
+//Tests what happens with more complicated cycle conditions
+//Specifically, two node cycles working and nested cycles failing at first detection
+TEST(graph_order_advanced_cycles){
+    DepGraph twoNodeCycle;
+    DepGraph multiCycle;
+    
+    REQUIRE(twoNodeCycle.add_node("a"));
+    REQUIRE(twoNodeCycle.add_node("b"));
+    REQUIRE(twoNodeCycle.add_edge("a","b"));    // a <-> b. The type of cycle created from bidirectionality
+    REQUIRE(twoNodeCycle.add_edge("b","a"));    //  Somewhat illogical given what we're implemented, but possible
+    std::vector<std::string> output;
+    std::string error;
+
+    CHECK(!twoNodeCycle.order_from("a",&output,&error));    //Should fail due to cycle
+    CHECK_EQ(error, "cycle: a -> b -> a");  //Correct error message
+    output.clear();
+    output = twoNodeCycle.dependents("b");  //Checks that dependent function doesn't break
+    CHECK_EQ(output, std::vector<std::string>{"a"});
+
+    for (const char * n : {"a","b","c","d","e"}) REQUIRE(multiCycle.add_node(n));   //Add a bunch of nodes
+    REQUIRE(multiCycle.add_edge("a","b"));  //First cycle, circle around all nodes
+    REQUIRE(multiCycle.add_edge("b","c"));
+    REQUIRE(multiCycle.add_edge("c","d"));
+    REQUIRE(multiCycle.add_edge("d","e"));
+    REQUIRE(multiCycle.add_edge("e","a"));
+
+    REQUIRE(multiCycle.add_edge("c","e"));  //Second cycle, short c -> e -> b -> c
+    REQUIRE(multiCycle.add_edge("e","b"));  
+
+    output.clear();
+    error.clear();
+    CHECK(!multiCycle.order_from("a",&output, &error)); //Should fail due to one cycle or the other
+    CHECK_EQ(error, "cycle: a -> b -> c -> d -> e -> a"); //This error shoots first because the cycle is seen first. This is because of dfs and insertion order
+    output.clear();
+    output = multiCycle.dependents("e");
+    CHECK_EQ(output, (std::vector<std::string>{"c","d","b","a"}));  //check dependents to better understand structure and make sure loops don't persist there
+}
+
 // Example 7 (graph): post-order load order, and a cycle message that lists
 // only the nodes still on the DFS path (b is already finished).
+//Implements a diamond structure in part
 TEST(graph_order_and_cycle_message) {
     DepGraph g;
     for (const char* n : {"a", "b", "c", "d"}) g.add_node(n);
-    g.add_edge("a", "b");   // a requires b
-    g.add_edge("a", "c");
-    g.add_edge("b", "d");
-    g.add_edge("c", "d");   // diamond: d is reached twice, but it is not a cycle
+    REQUIRE(g.add_edge("a", "b"));   // a requires b
+    REQUIRE(g.add_edge("a", "c"));
+    REQUIRE(g.add_edge("b", "d"));
+    REQUIRE(g.add_edge("c", "d"));   // diamond: d is reached twice, but it is not a cycle
+
     std::vector<std::string> order;
     std::string error;
     REQUIRE(g.order_from("a", &order, &error));
@@ -691,6 +875,50 @@ TEST(graph_order_and_cycle_message) {
     g.add_edge("c", "a");   // now a -> c -> a is a cycle
     CHECK(!g.order_from("a", &order, &error));
     CHECK_EQ(error, std::string("cycle: a -> c -> a"));
+}
+
+//Tests empty cases of the skill_index functions
+TEST(index_empty_cases){
+    SkillIndex emptyIx;
+    CHECK_EQ(emptyIx.word_count(),std::size_t{0});  //Checks that the index is correctly empty
+    CHECK_EQ(emptyIx.postings("Word"),nullptr); //Checks that requesting postings on the empty index doesn't crash and returns a nullptr
+    CHECK_EQ(emptyIx.search("query of words",2), std::vector<std::size_t>{});   //Checks that searching doesn't crash on empty index
+}
+
+//Tests adding nonunique words to document numbers only including each doc once
+//  also tests logic of adding things with duplicate document numbers,
+//  even though logically, repeat document ids should not occur.
+TEST(index_adding_duplicates){
+    SkillIndex duplicates;
+    duplicates.add(0,"one two three one three three two three four");   //Adds with duplicate words
+    duplicates.add(1, "one two three four");
+    duplicates.add(2, "one one one one");
+    duplicates.add(3, "four three three one");
+    CHECK_EQ(duplicates.word_count(), std::size_t{4});    //Four total words
+    CHECK_EQ(*duplicates.postings("one"), (std::vector<std::size_t>{0,1,2,3})); //one is in all four docs
+    CHECK_EQ(*duplicates.postings("two"),(std::vector<std::size_t>{0,1}));      //two is only in first two
+    CHECK_EQ(*duplicates.postings("three"),(std::vector<std::size_t>{0,1,3}));  //three is only in these 3
+    CHECK_EQ(*duplicates.postings("four"),(std::vector<std::size_t>{0,1,3}));   //four is only in these 3
+
+    duplicates.add(0,"repetition one"); //Adds more text with a document
+    CHECK_EQ(duplicates.word_count(),std::size_t{5});   //Now an extra word
+    CHECK_EQ(*duplicates.postings("one"),(std::vector<std::size_t>{0,1,2,3,0}));    //In search logic, the duplicate zeroes here work. 
+    CHECK_EQ(*duplicates.postings("repetition"),std::vector<std::size_t>{0});
+    CHECK_EQ(duplicates.search("one two three four",3),(std::vector<std::size_t>{0,1,3})); //Confirms that search function still works even with duplicate docid
+}
+
+//Tests indeex search with edge cases
+//  regularly trying to search an empty index tested earlier
+TEST(index_search_edge_cases){
+    SkillIndex testIndex;
+    testIndex.add(0,"one");
+    testIndex.add(1,"two three");
+    testIndex.add(2,"one three four");
+    testIndex.add(3, "one two four");
+    CHECK_EQ(testIndex.search("",3),(std::vector<std::size_t>{})); //With empty query, all scores will be < 1, so should return nothing
+    CHECK_EQ(testIndex.search("five",3),(std::vector<std::size_t>{}));  //Similar story with a query that contains no words found in documents
+    CHECK_EQ(testIndex.search("one",5),(std::vector<std::size_t>{0,2,3}));  //Works with an overly high k value
+    CHECK_EQ(testIndex.search("one",0),std::vector<std::size_t>{}); //Returns empty vector if told to select 0
 }
 
 // Example 8 (index): rank by number of distinct query words; ties go to the
@@ -705,6 +933,131 @@ TEST(index_ranking_and_ties) {
     CHECK_EQ(ix.search("format table", 1), (std::vector<std::size_t>{2}));
     REQUIRE(ix.postings("numbers") != nullptr);
     CHECK_EQ(*ix.postings("numbers"), (std::vector<std::size_t>{0, 1}));
+}
+
+//Tests and prints that the implemented search top k function is
+//  more time efficient than the std::sort
+TEST(index_search_time_comparison) {
+    //Message explaining the length of search
+    std::cout << "\nSearch time test. To create a fair comparison, the average of 100 tests per search type are analyzed." << std::endl;
+    std::cout << "Due to the length of the linear search this takes some time. Be patient." << std::endl;
+
+    SkillIndex ix;
+    std::vector<std::string> randDocVec;   //Vector to hold randDocStrings for linear search
+    std::string randDocString;  //String to create and emplace a kinda random string for each document
+    
+    for (int i = 0; i < 100; i++){  //To test for 100 documents
+        //Each document will have 10 random numebrs as strings
+        randDocString = std::to_string(std::rand());    //Resets the start of the string
+        for (int j = 0; j < 9; j++){   //For the other numbers
+            randDocString += " ";       //Space to separate words within document
+            randDocString += std::to_string(std::rand());   //Random num
+        }
+        ix.add(i,randDocString);    //Add the ten words to document i
+        randDocVec.push_back(randDocString);
+    }
+
+    std::chrono::duration<double> avgSearchTimeK;   //Preinitializes the timing variable for calculating average
+    std::chrono::duration<double> avgSearchTimeL;
+    std::chrono::steady_clock clock;
+
+    for (int i = 0; i < 100; i++){  //To get the average search time, for fairness, 100 search times are analyzed
+        std::string searchMe = std::to_string(std::rand());
+        for (int j = 0; j < 9; j++){ //Another 10 random words to search for
+            searchMe += " ";
+            searchMe += std::to_string(std::rand()); 
+        }
+        auto searchStartK = clock.now();
+        ix.search(searchMe,10);
+        avgSearchTimeK += clock.now() - searchStartK;
+
+        auto searchStartL = clock.now();
+        linear_search(randDocVec,searchMe,10);
+        avgSearchTimeL += clock.now() - searchStartL;
+    }
+    //Calculate averages
+    avgSearchTimeK /= 100;
+    avgSearchTimeL /= 100;
+    CHECK(avgSearchTimeK < avgSearchTimeL);
+    std::cout << "For 100 Documents:" << std::endl;
+    std::cout << "Average Linear Search Time: " << avgSearchTimeL.count() << std::endl;
+    std::cout << "Average Custom TopK Search Time: " << avgSearchTimeK.count() << std::endl;
+
+    for (int i = 100; i < 1000; i++){  //To test for a total of 1000 documents
+        //Each document will have 10 random numebrs as strings
+        randDocString = std::to_string(std::rand());    //Resets the start of the string
+        for (int j = 0; j < 9; j++){   //For the other numbers
+            randDocString += " ";       //Space to separate words within document
+            randDocString += std::to_string(std::rand());   //Random num
+        }
+        ix.add(i,randDocString);    //Add the ten words to document i
+        randDocVec.push_back(randDocString);
+    }
+
+    //Resets the time vector
+    avgSearchTimeK = avgSearchTimeK.zero();
+    avgSearchTimeL = avgSearchTimeL.zero();
+
+    for (int i = 0; i < 100; i++){  //To get the average search time, for fairness, 100 search times are analyzed
+        std::string searchMe = std::to_string(std::rand());
+        for (int j = 0; j < 9; j++){ //Another 10 random words to search for
+            searchMe += " ";
+            searchMe += std::to_string(std::rand()); 
+        }
+        auto searchStartK = clock.now();
+        ix.search(searchMe,10);
+        avgSearchTimeK += clock.now() - searchStartK;
+
+        auto searchStartL = clock.now();
+        linear_search(randDocVec,searchMe,10);
+        avgSearchTimeL += clock.now() - searchStartL;
+    }
+
+    avgSearchTimeK /= 100;
+    avgSearchTimeL /= 100;
+    CHECK(avgSearchTimeK < avgSearchTimeL);
+    std::cout << "For 1000 Documents:" << std::endl;
+    std::cout << "Linear Search Time: " << avgSearchTimeL.count() << std::endl;
+    std::cout << "Average Custom TopK Search Time: " << avgSearchTimeK.count() << std::endl;
+
+    for (int i = 1000; i < 5000; i++){  //To test for a total of 5000 documents
+        //Each document will have 10 random numebrs as strings
+        randDocString = std::to_string(std::rand());    //Resets the start of the string
+        for (int j = 0; j < 9; j++){   //For the other numbers
+            randDocString += " ";       //Space to separate words within document
+            randDocString += std::to_string(std::rand());   //Random num
+        }
+        ix.add(i,randDocString);    //Add the ten words to document i
+        randDocVec.push_back(randDocString);
+    }
+
+    //Resets the time vector
+    avgSearchTimeK = avgSearchTimeK.zero();
+    avgSearchTimeL = avgSearchTimeL.zero();
+
+    for (int i = 0; i < 100; i++){  //To get the average search time, for fairness, 100 search times are analyzed
+        std::string searchMe = std::to_string(std::rand());
+        for (int j = 0; j < 9; j++){ //Another 10 random words to search for
+            searchMe += " ";
+            searchMe += std::to_string(std::rand()); 
+        }
+        auto searchStartK = clock.now();
+        ix.search(searchMe,10);
+        avgSearchTimeK += clock.now() - searchStartK;
+
+        auto searchStartL = clock.now();
+        linear_search(randDocVec,searchMe,10);
+        avgSearchTimeL += clock.now() - searchStartL;
+    }
+
+    //Calculate and print averages
+    avgSearchTimeK /= 100;
+    avgSearchTimeL /= 100;
+    CHECK(avgSearchTimeK < avgSearchTimeL);
+    std::cout << "For 5000 Documents:" << std::endl;
+    std::cout << "Average Linear Search Time: " << avgSearchTimeL.count() << std::endl;
+    std::cout << "Average Custom TopK Search Time: " << avgSearchTimeK.count() << std::endl;
+    std::cout << std::endl;
 }
 
 // =========================================================================

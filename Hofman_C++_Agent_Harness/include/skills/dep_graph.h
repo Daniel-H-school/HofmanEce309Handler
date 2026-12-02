@@ -16,7 +16,10 @@
 #include <cstddef>
 #include <string>
 #include <unordered_map>
-#include <vector>
+#include <vector>   //Used throughout for data structure
+#include <algorithm>    //std::sort used for BFS alphabetical ties (Allowed by 7.3)
+#include <queue>    //Used for BFS
+#include <iostream>
 
 class DepGraph {
 public:
@@ -78,4 +81,59 @@ private:
     //            std::vector<std::string>& path, std::vector<std::string>* out,
     //            std::string* error) const;
     // (or write it as a free function in an anonymous namespace in the .cpp).
+    
+    //Recursive helper function for order_from function
+    //Implements a depth-first search
+    bool dfs(const std::string& node, std::unordered_map<std::string, int>& color,
+        std::vector<std::string>& path, std::vector<std::string>* out, std::string* error) const{
+        if (color.find(node) == color.end()) color.insert({node,GRAY});    //If this node also not given a color yet (i.e. the root), address here
+        for (std::string req : requirements(node)){ //For each requirement of this node
+            if (!has_node(req)){   //If the node does not exist in this structure
+                *error = ("missing: " + req + " (required by " + node + ")");   //Error message
+                return false;   //Return before further recursion
+            }
+            if (color.find(req) == color.end()){    //If this required node has not yet been assigned a color
+                color.insert({req, WHITE});           //Insert the color as white before going through logic
+            }
+            if (color.at(req) == GRAY){ //If this requirement is gray, it is on current path, meaning there must be an infinite cycle somewhere
+                for (std::string n : path){ //For each node in this path
+                    if (n == req){ //Once the cycle has been found. Cycle must end logically with this current req
+                        error->clear(); //Clears whatever was in the error from this for loop before the actual cycle begins
+                        *error = ("cycle: " + n + " -> ");  //Starts the string formatting
+                    } else {
+                        *error += (n + " -> ");
+                    }
+                }
+                //At the end of the path is this looked at requirement
+                *error += (node + " -> " + req); //Finishes error message
+                return false;   //Returns
+            } else if (color.at(req) == WHITE){    //If this node is white, it has been seen but not yet visited
+                color.at(node) = GRAY;  //Set the color of this node
+                path.push_back(node);   //push this node to the current path
+                if (dfs(req, color, path, out, error)){ //Recursively looks at this requirement as the next node -- DFS, then continues here after
+                    //If this passed, nodes past this point should have been updated correctly
+                    path.pop_back();    //Pop from the path before addressing next edges
+                    continue;   //Can continue
+                } else {
+                    return false;   //Return false. The error message is already loaded up
+                }
+            } else if (color.at(req) == BLACK){ //If this node has already been finished processing entirely, it must be the end of another path and have no dependencies
+                continue;   //Skip and move on
+            }
+        }
+        //Once everything on this node has been processed and no more nodes need to be checked
+        //  and there hasn't yet been an error, than the dfs here is a success
+        out->push_back(node);   //Push this node onto the output vector (post order)
+        color.at(node) = BLACK; //Set this node's color for future reference
+        return true;
+    }
+
+    //Enum for better reading code for color-based dfs. White = 0, gray = 1, black = 2
+    enum {
+        WHITE,
+        GRAY,
+        BLACK
+    };
+
+    
 };
